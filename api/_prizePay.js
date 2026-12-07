@@ -97,9 +97,11 @@ async function sendTx(to, data) {
   const from = await prizeWalletAddress();
   // PASO 2: topes antes de firmar nada
   // Topes exactos a lo que valen los premios (0.03+0.05+0.10+0.15+0.30 = 0.63 USDC por wallet).
-  const MAX_PAGO = Number(process.env.PRIZE_MAX_PAGO || 0.63);
-  const MAX_HORA = Number(process.env.PRIZE_MAX_HORA || 0.63);
-  const MAX_DIA  = Number(process.env.PRIZE_MAX_DIA  || 1);
+  // El tope real es POR CUENTA (PRIZE_MAX_CUENTA=1 en worldNotify). Lo de abajo es solo un
+  // fusible global por si alguien ataca con miles de wallets reales: no limita al usuario bueno.
+  const MAX_PAGO = Number(process.env.PRIZE_MAX_PAGO || 1);
+  const MAX_HORA = Number(process.env.PRIZE_MAX_HORA || 5);
+  const MAX_DIA  = Number(process.env.PRIZE_MAX_DIA  || 20);
   if (!(Number(usdAmount) > 0)) return { ok: false, reason: 'monto_invalido' };
   if (Number(usdAmount) > MAX_PAGO) return { ok: false, reason: 'tope_pago' };
   const rec = await pagosRecientes(from);

@@ -300,10 +300,11 @@ function weekKeyOf(ms) {
     try {
       const { sha, vols } = await loadVols();
       let me = vols.find((v) => v.wallet === wallet);
-      if (!me) { me = { wallet, usd: 0, claimed: [], at: Date.now() }; vols.push(me); }
+      let huboCambio = false;
+      if (!me) { me = { wallet, usd: 0, claimed: [], at: Date.now() }; vols.push(me); huboCambio = true; }
       const before = me.usd || 0;
       const real = await volumenReal(wallet);
-      if (real > before) me.usd = real; // el volumen lo manda la cadena, no el navegador
+      if (real > before) { me.usd = real; huboCambio = true; } // el volumen lo manda la cadena, no el navegador
       if (usd >= 1) me.ts = Date.now();
       me.at = Date.now();
       if (!Array.isArray(me.claimed)) me.claimed = [];
@@ -320,7 +321,9 @@ function weekKeyOf(ms) {
         unlocked.forEach((t) => me.claimed.push(t.usd));
         if (me.claimed.length === TIERS.length) me.done = true;
       }
-      await saveVols(sha, vols);
+      // CANDADO (2026-12-07): solo se escribe en la bodega si hubo un cambio real. Asi nadie
+      // puede spamear el endpoint para gastar la API de GitHub ni ensuciar el archivo.
+      if (huboCambio || unlocked.length > 0) await saveVols(sha, vols);
       var pago = { ok: false, reason: 'sin_llave' };
       if (desbloqueados.length > 0) {
         const handle = cleanHandle(body.handle);

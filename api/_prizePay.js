@@ -113,7 +113,7 @@ async function sendTx(to, data) {
   const MAX_SALDO = _numTope(process.env.PRIZE_MAX_SALDO, 50);
   const saldoAhora = await saldoUsdc(from);
   if (saldoAhora !== null && saldoAhora > MAX_SALDO) {
-    avisoTelegram('⚠️ La wallet de premios tiene ' + saldoAhora.toFixed(2) + ' USDC, más del máximo (' + MAX_SALDO + '). No se firmó ningún pago. Mové el exceso a otra wallet.');
+    avisoTelegram('⚠️ La wallet de premios tiene ' + saldoAhora.toFixed(2) + ' USDC, más del máximo de 1 USDC. No se firmó ningún pago. Mové el exceso a otra wallet.');
     return { ok: false, reason: 'saldo_alto_muevelo' };
   }
   const rec = await pagosRecientes(from);

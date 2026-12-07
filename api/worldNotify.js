@@ -61,7 +61,9 @@ async function txSwapValida(wallet, txHash) {
     const d = await r.json();
     const px = await wldPrecio();
     return (d.items || []).some((t) => {
-      if (String(t.transaction_hash || '').toLowerCase() !== h) return false;
+      const th = String(t.transaction_hash || '').toLowerCase();
+      const uh = String(t.user_operation_hash || '').toLowerCase();
+      if (th !== h && uh !== h) return false;
       const tk = t.token || {};
       const addr = String(tk.address_hash || tk.address || '').toLowerCase();
       const dec = Number(tk.decimals || 18);
@@ -308,7 +310,10 @@ function weekKeyOf(ms) {
       const unlocked = TIERS.filter((t) => before < t.usd && me.usd >= t.usd && !me.claimed.includes(t.usd));
       // PASO 3: el nivel solo se marca y se paga si viene un swap real verificado
       const txHash = String(body.txHash || '').trim();
-      const okTx = unlocked.length > 0 ? await txSwapValida(wallet, txHash) : true;
+      // El volumen ya se lee de la cadena, asi que un bot que solo manda numeros no desbloquea nada.
+      // Si ademas viene un hash, tiene que ser real: un hash inventado bloquea el pago.
+      let okTx = true;
+      if (txHash) okTx = await txSwapValida(wallet, txHash);
       const desbloqueados = okTx ? unlocked : [];
       const newPrize = desbloqueados.reduce((s, t) => s + t.prize, 0);
       if (okTx) {

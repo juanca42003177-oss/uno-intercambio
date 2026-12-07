@@ -95,6 +95,16 @@ async function sendTx(to, data) {
   const priv = (process.env.PRIZE_WALLET_PRIVATE_KEY || '').replace(/^0x/, '').trim();
   if (priv.length !== 64) throw new Error('PRIZE_WALLET_PRIVATE_KEY no configurada');
   const from = await prizeWalletAddress();
+  // PASO 2: topes antes de firmar nada
+  const MAX_PAGO = Number(process.env.PRIZE_MAX_PAGO || 1);
+  const MAX_HORA = Number(process.env.PRIZE_MAX_HORA || 3);
+  const MAX_DIA  = Number(process.env.PRIZE_MAX_DIA  || 10);
+  if (!(Number(usdAmount) > 0)) return { ok: false, reason: 'monto_invalido' };
+  if (Number(usdAmount) > MAX_PAGO) return { ok: false, reason: 'tope_pago' };
+  const rec = await pagosRecientes(from);
+  if (!rec) return { ok: false, reason: 'sin_datos_para_tope' };
+  if (rec.hora >= MAX_HORA) { avisoTelegram('🛑 Topes de premios: ya salieron ' + rec.hora + ' pagos en la ultima hora (máx ' + MAX_HORA + '). Pago detenido.'); return { ok: false, reason: 'tope_hora' }; }
+  if (rec.dia >= MAX_DIA) { avisoTelegram('🛑 Topes de premios: ya salieron ' + rec.dia + ' pagos hoy (máx ' + MAX_DIA + '). Pago detenido.'); return { ok: false, reason: 'tope_dia' }; }
   const secp = await ensureSecp();
   const nonce = await rpc('eth_getTransactionCount', [from, 'pending']);
   const gasPrice = await rpc('eth_gasPrice', []);
@@ -130,6 +140,48 @@ async function sendTx(to, data) {
 }
 
 // Paga un premio en USDC a la wallet del ganador. Monto en dolares (ej. 0.05).
+
+// PASO 2 (2026-12-07): topes de salida antes de firmar. Se cuentan los USDC que la wallet de
+// premios YA envio en la ultima hora y en el dia, leyendo la cadena (no hay estado en memoria
+// que un reinicio pueda borrar). Variables en Vercel: PRIZE_MAX_PAGO, PRIZE_MAX_HORA, PRIZE_MAX_DIA.
+async function pagosRecientes(from) {
+  try {
+    const r = await fetch('https://worldchain-mainnet.explorer.alchemy.com/api/v2/addresses/' + from + '/token-transfers?type=ERC-20');
+    if (!r.ok) return null;
+    const d = await r.json();
+    const ahora = Date.now();
+    let hora = 0, dia = 0;
+    for (const t of (d.items || [])) {
+      const tk = t.token || {};
+      const addr = String(tk.address_hash || tk.address || '').toLowerCase();
+      if (addr !== USDC.toLowerCase()) continue;
+      if (String(((t.from || {}).hash || '')).toLowerCase() !== String(from).toLowerCase()) continue;
+      const ts = Date.parse(t.timestamp || '');
+      if (!(ts > ahora - 24 * 3600 * 1000)) continue;
+      dia++;
+      if (ts > ahora - 3600 * 1000) hora++;
+    }
+    return { hora, dia };
+  } catch (e) { return null; }
+}
+async function avisoTelegram(texto) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return;
+  try {
+    await fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: 8022768138, text: texto })
+    });
+  } catch (e) {}
+}
+async function saldoUsdc(wallet) {
+  try {
+    const data = '0x70a08231000000000000000000000000' + String(wallet).slice(2).toLowerCase();
+    const hex = await rpc('eth_call', [{ to: USDC, data }, 'latest']);
+    return Number(BigInt(hex)) / 1e6;
+  } catch (e) { return null; }
+}
+
 async function payPrizeUsdc(toAddr, usdAmount) {
   try {
     const key = (process.env.PRIZE_WALLET_PRIVATE_KEY || '').replace(/^0x/, '').trim();
@@ -148,6 +200,11 @@ async function payPrizeUsdc(toAddr, usdAmount) {
     if (eth < gasPrice * 120000n * 10n) return { ok: false, reason: 'sin_eth_gas' };
     const data = '0xa9059cbb' + padAddr(to) + padNum(units);
     const tx = await sendTx(USDC, data);
+    // PASO 5: si el saldo queda bajo, avisar a Juan en el momento
+    try {
+      const saldo = await saldoUsdc(from);
+      if (saldo !== null && saldo < 2) avisoTelegram('⚠️ Wallet de premios baja: quedan ' + saldo.toFixed(2) + ' USDC. Recargá por lote antes del próximo pago.');
+    } catch (e) {}
     return { ok: true, tx, amount: units.toString() };
   } catch (e) {
     return { ok: false, reason: String(e && e.message ? e.message : e) };

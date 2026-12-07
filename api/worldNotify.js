@@ -327,9 +327,14 @@ function weekKeyOf(ms) {
       let me = vols.find((v) => v.wallet === wallet);
       let huboCambio = false;
       if (!me) { me = { wallet, usd: 0, claimed: [], at: Date.now() }; vols.push(me); huboCambio = true; }
-      const before = me.usd || 0;
       const real = await volumenReal(wallet);
-      if (real > before) { me.usd = real; huboCambio = true; } // el volumen lo manda la cadena, no el navegador
+      // CICLOS (2026-12-07): el progreso se cuenta desde el inicio del ciclo actual. Al completar
+      // los 5 niveles, la cuenta vuelve a cero y puede ganar otra ronda con volumen NUEVO real.
+      // Asi un usuario bueno cobra toda la vida, no una sola vez.
+      const base = Number(me.base || 0);
+      const progreso = Math.max(0, Math.round((real - base) * 100) / 100);
+      const before = me.usd || 0;
+      if (progreso > before) { me.usd = progreso; huboCambio = true; }
       if (usd >= 1) me.ts = Date.now();
       me.at = Date.now();
       if (!Array.isArray(me.claimed)) me.claimed = [];
@@ -360,7 +365,11 @@ function weekKeyOf(ms) {
       if (yaPagado + newPrize > MAX_CUENTA) newPrize = Math.max(0, MAX_CUENTA - yaPagado);
       if (okTx) {
         unlocked.forEach((t) => me.claimed.push(t.usd));
-        if (me.claimed.length === TIERS.length) me.done = true;
+        if (me.claimed.length === TIERS.length) {
+          // ciclo completo: se reinicia y puede volver a cobrar con volumen nuevo
+          me.base = real; me.usd = 0; me.claimed = []; me.done = false;
+          me.ciclo = (Number(me.ciclo) || 0) + 1; huboCambio = true;
+        }
       }
       // CANDADO (2026-12-07): solo se escribe en la bodega si hubo un cambio real. Asi nadie
       // puede spamear el endpoint para gastar la API de GitHub ni ensuciar el archivo.
@@ -383,7 +392,7 @@ function weekKeyOf(ms) {
           tgSend('💠 Intercambio X SwapX / 🎁 Premio por volumen\n' + (handle ? handle + ' — ' : '') + wallet + '\nllegó a $' + me.usd.toFixed(2) + ' acumulados → pagar a mano $' + newPrize.toFixed(2) + ' (auto falló: ' + pago.reason + ')').catch(function(){});
         }
       }
-      return res.json({ ok: true, volume: me.usd, prize: newPrize, requisitos: requisitos, necesitaTx: unlocked.length > 0 && !okTx, unlocked: desbloqueados.map((t) => t.usd), pago: { ok: pago.ok, reason: pago.reason || null, tx: pago.tx || null } });
+      return res.json({ ok: true, volume: me.usd, ciclo: Number(me.ciclo) || 0, prize: newPrize, requisitos: requisitos, necesitaTx: unlocked.length > 0 && !okTx, unlocked: desbloqueados.map((t) => t.usd), pago: { ok: pago.ok, reason: pago.reason || null, tx: pago.tx || null } });
     } catch (e) { return res.status(500).json({ ok: false, error: String(e) }); }
   }
 

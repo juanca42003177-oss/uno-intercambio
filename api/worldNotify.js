@@ -31,6 +31,46 @@ const TIERS = [
   { usd: 300, prize: 0.15 },
   { usd: 500, prize: 0.30 }
 ];
+// VOLUMEN CALCULADO EN EL SERVIDOR (2026-12-07): antes el navegador mandaba el monto y el
+// servidor le creia: un bot mando usd:300 y cobro los 4 niveles de una. Ahora el volumen se
+// lee de los movimientos reales de WLD y USDC de la wallet en la cadena. El monto del cliente
+// se ignora por completo. Si la consulta falla, el volumen queda en 0 (mejor no pagar que pagar de mas).
+const _USDC = '0x79a02482a880bce3f13e09da970dc34db4cd24d1';
+const _WLD  = '0x2cfc85d8e48f8eab294be644d9e25c3030863003';
+let _wldP = 0, _wldT = 0;
+async function wldPrecio() {
+  if (_wldP && Date.now() - _wldT < 10 * 60000) return _wldP;
+  try {
+    const r = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=worldcoin-wld&vs_currencies=usd');
+    const d = await r.json();
+    const p = Number(d && d['worldcoin-wld'] && d['worldcoin-wld'].usd);
+    if (p > 0) { _wldP = p; _wldT = Date.now(); }
+  } catch (e) {}
+  return _wldP || 1;
+}
+async function volumenReal(wallet) {
+  try {
+    const r = await fetch('https://worldchain-mainnet.explorer.alchemy.com/api/v2/addresses/' + wallet + '/token-transfers?type=ERC-20');
+    if (!r.ok) return 0;
+    const d = await r.json();
+    const px = await wldPrecio();
+    const hace = Date.now() - 30 * 24 * 3600 * 1000;
+    let bruto = 0;
+    for (const t of (d.items || [])) {
+      const tk = t.token || {};
+      const addr = String(tk.address_hash || tk.address || '').toLowerCase();
+      const ts = Date.parse(t.timestamp || '');
+      if (!(ts > hace)) continue;
+      const dec = Number(tk.decimals || 18);
+      let v = 0;
+      try { v = Number((t.total || {}).value || 0) / Math.pow(10, dec); } catch (e) { continue; }
+      if (addr === _USDC) bruto += v;
+      else if (addr === _WLD) bruto += v * px;
+    }
+    return Math.round((bruto / 2) * 100) / 100; // /2: un swap mueve token de ida y vuelta
+  } catch (e) { return 0; }
+}
+
 // SEGURIDAD (2026-12-07): un bot infló el volumen por la accion 'prize' y vació la wallet de
 // premios (0.33 USDC). Ahora el pago automatico queda APAGADO salvo que PRIZE_AUTOPAY=1, y
 // aun encendido solo paga a wallets con actividad real en WLD o USDC en los ultimos 45 dias.
@@ -45,7 +85,10 @@ async function walletActividadReal(wallet) {
       const tk = t.token || {};
       const addr = String(tk.address_hash || tk.address || '').toLowerCase();
       const ts = Date.parse(t.timestamp || '');
-      return TOK_REALES.includes(addr) && ts > hace;
+      if (!TOK_REALES.includes(addr)) return false;
+      if (!(ts > hace)) return false;
+      const otro = String(((t.from || {}).hash || '')).toLowerCase();
+      return otro !== '0x61c3ae677bebd9377069d3228399519c42c07d8a';
     });
   } catch (e) { return false; }
 }
@@ -232,7 +275,8 @@ function weekKeyOf(ms) {
       let me = vols.find((v) => v.wallet === wallet);
       if (!me) { me = { wallet, usd: 0, claimed: [], at: Date.now() }; vols.push(me); }
       const before = me.usd || 0;
-      me.usd = before + usd;
+      const real = await volumenReal(wallet);
+      if (real > before) me.usd = real; // el volumen lo manda la cadena, no el navegador
       if (usd >= 1) me.ts = Date.now();
       me.at = Date.now();
       if (!Array.isArray(me.claimed)) me.claimed = [];

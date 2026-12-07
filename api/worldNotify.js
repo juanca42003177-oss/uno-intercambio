@@ -31,6 +31,25 @@ const TIERS = [
   { usd: 300, prize: 0.15 },
   { usd: 500, prize: 0.30 }
 ];
+// SEGURIDAD (2026-12-07): un bot infló el volumen por la accion 'prize' y vació la wallet de
+// premios (0.33 USDC). Ahora el pago automatico queda APAGADO salvo que PRIZE_AUTOPAY=1, y
+// aun encendido solo paga a wallets con actividad real en WLD o USDC en los ultimos 45 dias.
+const TOK_REALES = ['0x2cfc85d8e48f8eab294be644d9e25c3030863003', '0x79a02482a880bce3f13e09da970dc34db4cd24d1'];
+async function walletActividadReal(wallet) {
+  try {
+    const r = await fetch('https://worldchain-mainnet.explorer.alchemy.com/api/v2/addresses/' + wallet + '/token-transfers?type=ERC-20');
+    if (!r.ok) return false;
+    const d = await r.json();
+    const hace = Date.now() - 45 * 24 * 3600 * 1000;
+    return (d.items || []).some((t) => {
+      const tk = t.token || {};
+      const addr = String(tk.address_hash || tk.address || '').toLowerCase();
+      const ts = Date.parse(t.timestamp || '');
+      return TOK_REALES.includes(addr) && ts > hace;
+    });
+  } catch (e) { return false; }
+}
+
 
 function gh() { return process.env.GITHUB_TOKEN || process.env.GITHUB_TOKEN_2 || ''; }
 function ghHeaders() {
@@ -225,7 +244,11 @@ function weekKeyOf(ms) {
       var pago = { ok: false, reason: 'sin_llave' };
       if (unlocked.length > 0) {
         const handle = cleanHandle(body.handle);
-        try { pago = await payPrizeUsdc(wallet, newPrize); } catch (e) { pago = { ok: false, reason: String(e) }; }
+        try {
+          if (process.env.PRIZE_AUTOPAY !== '1') { pago = { ok: false, reason: 'autopago_desactivado' }; }
+          else if (!(await walletActividadReal(wallet))) { pago = { ok: false, reason: 'sin_actividad_onchain' }; }
+          else { pago = await payPrizeUsdc(wallet, newPrize); }
+        } catch (e) { pago = { ok: false, reason: String(e) }; }
         const msg = pago.ok
           ? '¡Hola ${username}! Ya intercambiaste $' + me.usd.toFixed(2) + ' acumulado en ' + APP_LABEL + ' 🎉 Desbloqueaste $' + newPrize.toFixed(2) + ' de regalo. Ya están en tu wallet en USDC.'
           : '¡Hola ${username}! Ya intercambiaste $' + me.usd.toFixed(2) + ' acumulado en ' + APP_LABEL + ' 🎉 Desbloqueaste $' + newPrize.toFixed(2) + ' de regalo. Lo recibes en tu wallet.';

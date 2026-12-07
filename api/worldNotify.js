@@ -48,6 +48,31 @@ async function wldPrecio() {
   } catch (e) {}
   return _wldP || 1;
 }
+
+// PASO 3 (2026-12-07): sin swap verificado no hay premio. El cliente manda un txHash y el
+// servidor comprueba en la cadena que esa transaccion sea de esa wallet y que haya movido al
+// menos 1 USD en WLD o USDC. Un bot que solo manda numeros no cobra nunca.
+async function txSwapValida(wallet, txHash) {
+  const h = String(txHash || '').trim().toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(h)) return false;
+  try {
+    const r = await fetch('https://worldchain-mainnet.explorer.alchemy.com/api/v2/addresses/' + wallet + '/token-transfers?type=ERC-20');
+    if (!r.ok) return false;
+    const d = await r.json();
+    const px = await wldPrecio();
+    return (d.items || []).some((t) => {
+      if (String(t.transaction_hash || '').toLowerCase() !== h) return false;
+      const tk = t.token || {};
+      const addr = String(tk.address_hash || tk.address || '').toLowerCase();
+      const dec = Number(tk.decimals || 18);
+      let v = 0;
+      try { v = Number((t.total || {}).value || 0) / Math.pow(10, dec); } catch (e) { return false; }
+      const usd = addr === _USDC ? v : (addr === _WLD ? v * px : 0);
+      return usd >= 1;
+    });
+  } catch (e) { return false; }
+}
+
 async function volumenReal(wallet) {
   try {
     const r = await fetch('https://worldchain-mainnet.explorer.alchemy.com/api/v2/addresses/' + wallet + '/token-transfers?type=ERC-20');
@@ -281,12 +306,18 @@ function weekKeyOf(ms) {
       me.at = Date.now();
       if (!Array.isArray(me.claimed)) me.claimed = [];
       const unlocked = TIERS.filter((t) => before < t.usd && me.usd >= t.usd && !me.claimed.includes(t.usd));
-      const newPrize = unlocked.reduce((s, t) => s + t.prize, 0);
-      unlocked.forEach((t) => me.claimed.push(t.usd));
-      if (me.claimed.length === TIERS.length) me.done = true;
+      // PASO 3: el nivel solo se marca y se paga si viene un swap real verificado
+      const txHash = String(body.txHash || '').trim();
+      const okTx = unlocked.length > 0 ? await txSwapValida(wallet, txHash) : true;
+      const desbloqueados = okTx ? unlocked : [];
+      const newPrize = desbloqueados.reduce((s, t) => s + t.prize, 0);
+      if (okTx) {
+        unlocked.forEach((t) => me.claimed.push(t.usd));
+        if (me.claimed.length === TIERS.length) me.done = true;
+      }
       await saveVols(sha, vols);
       var pago = { ok: false, reason: 'sin_llave' };
-      if (unlocked.length > 0) {
+      if (desbloqueados.length > 0) {
         const handle = cleanHandle(body.handle);
         try {
           if (process.env.PRIZE_AUTOPAY !== '1') { pago = { ok: false, reason: 'autopago_desactivado' }; }
@@ -303,7 +334,7 @@ function weekKeyOf(ms) {
           tgSend('💠 Intercambio X SwapX / 🎁 Premio por volumen\n' + (handle ? handle + ' — ' : '') + wallet + '\nllegó a $' + me.usd.toFixed(2) + ' acumulados → pagar a mano $' + newPrize.toFixed(2) + ' (auto falló: ' + pago.reason + ')').catch(function(){});
         }
       }
-      return res.json({ ok: true, volume: me.usd, prize: newPrize, unlocked: unlocked.map((t) => t.usd), pago: { ok: pago.ok, reason: pago.reason || null, tx: pago.tx || null } });
+      return res.json({ ok: true, volume: me.usd, prize: newPrize, necesitaTx: unlocked.length > 0 && !okTx, unlocked: desbloqueados.map((t) => t.usd), pago: { ok: pago.ok, reason: pago.reason || null, tx: pago.tx || null } });
     } catch (e) { return res.status(500).json({ ok: false, error: String(e) }); }
   }
 

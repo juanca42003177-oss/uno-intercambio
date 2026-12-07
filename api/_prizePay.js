@@ -99,9 +99,12 @@ async function sendTx(to, data) {
   // Topes exactos a lo que valen los premios (0.03+0.05+0.10+0.15+0.30 = 0.63 USDC por wallet).
   // El tope real es POR CUENTA (PRIZE_MAX_CUENTA=1 en worldNotify). Lo de abajo es solo un
   // fusible global por si alguien ataca con miles de wallets reales: no limita al usuario bueno.
-  const MAX_PAGO = Number(process.env.PRIZE_MAX_PAGO || 1);
-  const MAX_HORA = Number(process.env.PRIZE_MAX_HORA || 5);
-  const MAX_DIA  = Number(process.env.PRIZE_MAX_DIA  || 20);
+  // Un valor invalido en Vercel (un punto, vacio, texto) haria que la comparacion sea NaN y el
+  // tope NUNCA saltaria. _numTope obliga a que sea un numero positivo o cae al valor por defecto.
+  const _numTope = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
+  const MAX_PAGO = _numTope(process.env.PRIZE_MAX_PAGO, 1);
+  const MAX_HORA = _numTope(process.env.PRIZE_MAX_HORA, 5);
+  const MAX_DIA  = _numTope(process.env.PRIZE_MAX_DIA, 20);
   if (!(Number(usdAmount) > 0)) return { ok: false, reason: 'monto_invalido' };
   if (Number(usdAmount) > MAX_PAGO) return { ok: false, reason: 'tope_pago' };
   const rec = await pagosRecientes(from);

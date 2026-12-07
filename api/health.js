@@ -11,6 +11,6 @@ module.exports = wrap((req, res) => {
     max_cuenta: _numLim(process.env.PRIZE_MAX_CUENTA, 1),
     max_pago: _numLim(process.env.PRIZE_MAX_PAGO, 1),
     max_hora: _numLim(process.env.PRIZE_MAX_HORA, 5),
-    max_dia: _numLim(process.env.PRIZE_MAX_DIA, 20)
+    max_dia: _numLim(process.env.PRIZE_MAX_DIA, 20), max_saldo: _numLim(process.env.PRIZE_MAX_SALDO, 1)
   }});
 });

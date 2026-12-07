@@ -96,15 +96,16 @@ async function sendTx(to, data) {
   if (priv.length !== 64) throw new Error('PRIZE_WALLET_PRIVATE_KEY no configurada');
   const from = await prizeWalletAddress();
   // PASO 2: topes antes de firmar nada
-  const MAX_PAGO = Number(process.env.PRIZE_MAX_PAGO || 1);
-  const MAX_HORA = Number(process.env.PRIZE_MAX_HORA || 3);
-  const MAX_DIA  = Number(process.env.PRIZE_MAX_DIA  || 10);
+  // Topes exactos a lo que valen los premios (0.03+0.05+0.10+0.15+0.30 = 0.63 USDC por wallet).
+  const MAX_PAGO = Number(process.env.PRIZE_MAX_PAGO || 0.63);
+  const MAX_HORA = Number(process.env.PRIZE_MAX_HORA || 0.63);
+  const MAX_DIA  = Number(process.env.PRIZE_MAX_DIA  || 1);
   if (!(Number(usdAmount) > 0)) return { ok: false, reason: 'monto_invalido' };
   if (Number(usdAmount) > MAX_PAGO) return { ok: false, reason: 'tope_pago' };
   const rec = await pagosRecientes(from);
   if (!rec) return { ok: false, reason: 'sin_datos_para_tope' };
-  if (rec.hora >= MAX_HORA) { avisoTelegram('🛑 Topes de premios: ya salieron ' + rec.hora + ' pagos en la ultima hora (máx ' + MAX_HORA + '). Pago detenido.'); return { ok: false, reason: 'tope_hora' }; }
-  if (rec.dia >= MAX_DIA) { avisoTelegram('🛑 Topes de premios: ya salieron ' + rec.dia + ' pagos hoy (máx ' + MAX_DIA + '). Pago detenido.'); return { ok: false, reason: 'tope_dia' }; }
+  if (rec.horaUsd + Number(usdAmount) > MAX_HORA) { avisoTelegram('🛑 Topes de premios: ya salieron ' + rec.hora + ' USDC en la ultima hora (máx ' + MAX_HORA + '). Pago detenido.'); return { ok: false, reason: 'tope_hora' }; }
+  if (rec.diaUsd + Number(usdAmount) > MAX_DIA) { avisoTelegram('🛑 Topes de premios: ya salieron ' + rec.dia + ' USDC hoy (máx ' + MAX_DIA + '). Pago detenido.'); return { ok: false, reason: 'tope_dia' }; }
   const secp = await ensureSecp();
   const nonce = await rpc('eth_getTransactionCount', [from, 'pending']);
   const gasPrice = await rpc('eth_gasPrice', []);
@@ -150,7 +151,7 @@ async function pagosRecientes(from) {
     if (!r.ok) return null;
     const d = await r.json();
     const ahora = Date.now();
-    let hora = 0, dia = 0;
+    let hora = 0, dia = 0, horaUsd = 0, diaUsd = 0;
     for (const t of (d.items || [])) {
       const tk = t.token || {};
       const addr = String(tk.address_hash || tk.address || '').toLowerCase();
@@ -158,10 +159,12 @@ async function pagosRecientes(from) {
       if (String(((t.from || {}).hash || '')).toLowerCase() !== String(from).toLowerCase()) continue;
       const ts = Date.parse(t.timestamp || '');
       if (!(ts > ahora - 24 * 3600 * 1000)) continue;
-      dia++;
-      if (ts > ahora - 3600 * 1000) hora++;
+      let v = 0;
+      try { v = Number((t.total || {}).value || 0) / Math.pow(10, Number(tk.decimals || 6)); } catch (e) { v = 0; }
+      dia++; diaUsd += v;
+      if (ts > ahora - 3600 * 1000) { hora++; horaUsd += v; }
     }
-    return { hora, dia };
+    return { hora, dia, horaUsd, diaUsd };
   } catch (e) { return null; }
 }
 async function avisoTelegram(texto) {

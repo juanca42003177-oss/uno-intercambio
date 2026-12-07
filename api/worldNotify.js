@@ -348,7 +348,16 @@ function weekKeyOf(ms) {
         if (!requisitos) okTx = false;
       }
       const desbloqueados = okTx ? unlocked : [];
-      const newPrize = desbloqueados.reduce((s, t) => s + t.prize, 0);
+      let newPrize = desbloqueados.reduce((s, t) => s + t.prize, 0);
+      // TOPE POR CUENTA (2026-12-07, idea de Juan): cada wallet puede cobrar como maximo
+      // PRIZE_MAX_CUENTA en toda su vida (1 USDC por defecto). El tope va por cuenta, no por dia,
+      // asi un usuario bueno nunca se queda sin cobrar porque otro cobro antes.
+      const MAX_CUENTA = Number(process.env.PRIZE_MAX_CUENTA || 1);
+      const yaPagado = (me.claimed || []).reduce((s, u) => {
+        const t = TIERS.find((x) => x.usd === u);
+        return s + (t ? t.prize : 0);
+      }, 0);
+      if (yaPagado + newPrize > MAX_CUENTA) newPrize = Math.max(0, MAX_CUENTA - yaPagado);
       if (okTx) {
         unlocked.forEach((t) => me.claimed.push(t.usd));
         if (me.claimed.length === TIERS.length) me.done = true;

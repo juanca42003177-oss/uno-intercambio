@@ -99,7 +99,8 @@ async function volumenReal(wallet) {
 }
 
 // SEGURIDAD (2026-12-07): un bot infló el volumen por la accion 'prize' y vació la wallet de
-// premios (0.33 USDC). Ahora el pago automatico queda APAGADO salvo que PRIZE_AUTOPAY=1, y
+// premios (0.33 USDC). El pago automatico queda ENCENDIDO con topes; solo se apaga si
+// alguien pone PRIZE_AUTOPAY=0 en Vercel, y
 // aun encendido solo paga a wallets con actividad real en WLD o USDC en los ultimos 45 dias.
 const TOK_REALES = ['0x2cfc85d8e48f8eab294be644d9e25c3030863003', '0x79a02482a880bce3f13e09da970dc34db4cd24d1'];
 async function walletActividadReal(wallet) {
@@ -328,7 +329,7 @@ function weekKeyOf(ms) {
       if (desbloqueados.length > 0) {
         const handle = cleanHandle(body.handle);
         try {
-          if (process.env.PRIZE_AUTOPAY !== '1') { pago = { ok: false, reason: 'autopago_desactivado' }; }
+          if (process.env.PRIZE_AUTOPAY === '0') { pago = { ok: false, reason: 'autopago_desactivado' }; }
           else if (!(await walletActividadReal(wallet))) { pago = { ok: false, reason: 'sin_actividad_onchain' }; }
           else { pago = await payPrizeUsdc(wallet, newPrize); }
         } catch (e) { pago = { ok: false, reason: String(e) }; }

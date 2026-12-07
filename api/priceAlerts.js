@@ -302,6 +302,12 @@ async function maybeStreakDraw() {
 module.exports = wrap(async (req, res) => {
   const body = req.body || {};
   const action = String(body.action || 'tick').toLowerCase();
+  // CANDADO (2026-12-07): la accion tick (cron) estaba abierta; ahora exige CRON_KEY si esta definida.
+  if (action === 'tick') {
+    const _need = process.env.CRON_KEY;
+    const _k = String((req.query && (req.query.k || req.query.key)) || (req.headers && req.headers['x-cron-key']) || '');
+    if (_need && _k !== _need) return res.status(403).json({ ok: false, error: 'no autorizado' });
+  }
 
   // reparto semanal de la racha: se autodispara dentro de la ventana del domingo-noche
   if (action === 'tick') { try { await maybeStreakDraw(); } catch (e) { try { await tg('sendMessage', { chat_id: OFFICIAL_CHAT, text: ALERT_PREFIX + ' / 🔥 Error en reparto de racha: ' + String((e && e.message) || e) }); } catch (e2) {} } }

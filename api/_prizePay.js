@@ -107,6 +107,15 @@ async function sendTx(to, data) {
   const MAX_DIA  = _numTope(process.env.PRIZE_MAX_DIA, 20);
   if (!(Number(usdAmount) > 0)) return { ok: false, reason: 'monto_invalido' };
   if (Number(usdAmount) > MAX_PAGO) return { ok: false, reason: 'tope_pago' };
+  // CANDADO DE SALDO (2026-12-07): Juan usa esta misma wallet para tradear en Uniswap y a veces
+  // tiene hasta $500. Si el saldo pasa de PRIZE_MAX_SALDO (50 USDC por defecto), el bot NO firma
+  // nada y avisa: primero hay que mover el exceso a una wallet cuya llave NO este en el servidor.
+  const MAX_SALDO = _numTope(process.env.PRIZE_MAX_SALDO, 50);
+  const saldoAhora = await saldoUsdc(from);
+  if (saldoAhora !== null && saldoAhora > MAX_SALDO) {
+    avisoTelegram('⚠️ La wallet de premios tiene ' + saldoAhora.toFixed(2) + ' USDC, más del máximo (' + MAX_SALDO + '). No se firmó ningún pago. Mové el exceso a otra wallet.');
+    return { ok: false, reason: 'saldo_alto_muevelo' };
+  }
   const rec = await pagosRecientes(from);
   if (!rec) return { ok: false, reason: 'sin_datos_para_tope' };
   if (rec.horaUsd + Number(usdAmount) > MAX_HORA) { avisoTelegram('🛑 Topes de premios: ya salieron ' + rec.hora + ' USDC en la ultima hora (máx ' + MAX_HORA + '). Pago detenido.'); return { ok: false, reason: 'tope_hora' }; }
